@@ -19,7 +19,6 @@ if(USE_INSTALLED_LUCIDE)
 else()
     set(LUCIDE_BUILD_IMGUI ON)
     set(LUCIDE_BUILD_TESTS ON)
-    set(LUCIDE_BUILD_EXAMPLES ON)
     add_subdirectory(../.. lucide)
 endif()
 

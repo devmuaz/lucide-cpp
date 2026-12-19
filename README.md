@@ -12,7 +12,7 @@ Add `include/` to your include path or link `Lucide::Core` with CMake. The core 
 constexpr auto icon = Lucide::Download;
 ```
 
-Icon names use PascalCase. For example, `file-code-2` becomes `FileCode2`. The [geometry example](examples/geometry.cpp) shows how to scale the vertices.
+Icon names use PascalCase. For example, `file-code-2` becomes `FileCode2`.
 
 ## Dear ImGui
 
@@ -40,7 +40,7 @@ Lucide::ImGui::Icon(Lucide::Download, 20.0f);
 Run from the project root with CMake 3.24+.
 
 ```sh
-cmake -S . -B build -DLUCIDE_BUILD_TESTS=ON -DLUCIDE_BUILD_EXAMPLES=ON
+cmake -S . -B build -DLUCIDE_BUILD_TESTS=ON
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```

@@ -6,7 +6,6 @@ include(CMakePackageConfigHelpers)
 
 option(LUCIDE_BUILD_IMGUI "Build the optional Dear ImGui adapter" OFF)
 option(LUCIDE_BUILD_TESTS "Check all generated meshes and enabled adapters" OFF)
-option(LUCIDE_BUILD_EXAMPLES "Compile examples for the enabled targets" OFF)
 set(LUCIDE_IMGUI_TARGET "imgui::imgui" CACHE STRING "Host Dear ImGui target")
 
 add_library(LucideCore INTERFACE)
@@ -45,15 +44,6 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/LucideConfigVersio
     VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMinorVersion)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/LucideConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/LucideConfigVersion.cmake" DESTINATION "${lucide_cmake_dir}")
-
-if(LUCIDE_BUILD_EXAMPLES)
-    add_executable(LucideGeometry examples/geometry.cpp)
-    target_link_libraries(LucideGeometry PRIVATE Lucide::Core)
-    if(LUCIDE_BUILD_IMGUI)
-        add_library(LucideImGuiExample OBJECT examples/imgui.cpp)
-        target_link_libraries(LucideImGuiExample PRIVATE Lucide::ImGui)
-    endif()
-endif()
 
 if(LUCIDE_BUILD_TESTS)
     enable_testing()
