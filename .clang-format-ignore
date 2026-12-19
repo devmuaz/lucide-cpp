@@ -1,0 +1,4 @@
+build*/**
+include/Lucide/All.hpp
+include/Lucide/Icons/*.hpp
+include/Lucide/ImGui/*.hpp
