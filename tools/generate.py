@@ -1,4 +1,4 @@
-"""Generate renderer-independent C++20 meshes and optional Dear ImGui callbacks from lucide-static 0.468.0."""
+"""Generate renderer-independent C++20 meshes and optional Dear ImGui callbacks from lucide-static."""
 
 import argparse
 import hashlib
@@ -13,12 +13,15 @@ import tarfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import shapely
 from shapely.geometry import LineString, Point, Polygon
 from svgelements import SVG, Close, Line, Move, Shape
 from svgelements import Path as SvgPath
 
+COLLECTION_VERSION = "0.468.0"
+ICON_COUNT = 1544
 ARCHIVE_SHA256 = "d87c47325f0b2ac3ad2d6f056889da32b8f1216eafe4ed6534bc02786effe8cc"
 # SVG units. Quantization and curve subdivision are fixed at generation time.
 GRID = 1 / 256
@@ -114,16 +117,23 @@ def lines(items):
     return "\n".join(rows)
 
 
-NOTICE = "// Generated from lucide-static 0.468.0. See Lucide-ISC.txt and Feather-MIT.txt.\n#pragma once\n"
+NOTICE = f"// Generated from lucide-static {COLLECTION_VERSION}. See Lucide-ISC.txt and Feather-MIT.txt.\n#pragma once\n"
 
 
 def generate_icon(root, name, stream):
     vertices, indices, ends = mesh(silhouette(stream))
     count = len(vertices)
-    if not (0 < count <= 65535 and indices and len(indices) % 3 == 0
-            and min(indices) >= 0 and max(indices) < count and ends and ends[-1] == count
-            and all(b - a >= 3 for a, b in zip([0] + ends, ends))
-            and all(-32768 <= n <= 32767 for vertex in vertices for n in vertex)):
+    if not (
+        0 < count <= 65535
+        and indices
+        and len(indices) % 3 == 0
+        and min(indices) >= 0
+        and max(indices) < count
+        and ends
+        and ends[-1] == count
+        and all(b - a >= 3 for a, b in zip([0] + ends, ends))
+        and all(-32768 <= n <= 32767 for vertex in vertices for n in vertex)
+    ):
         raise ValueError(f"Invalid mesh for {name}")
     data = f"detail::{name}Data"
     core = f"""{NOTICE}
@@ -153,8 +163,8 @@ namespace Lucide::ImGui {{
     inline constexpr auto {name} = &Icon<::Lucide::{name}>;
 }} // namespace Lucide::ImGui
 """
-    (root / "Icons" / f"{name}.hpp").write_text(core, encoding="utf-8")
-    (root / "ImGui" / f"{name}.hpp").write_text(adapter, encoding="utf-8")
+    (root / "Icons" / f"{name}.hpp").write_text(core, encoding="utf-8", newline="\n")
+    (root / "ImGui" / f"{name}.hpp").write_text(adapter, encoding="utf-8", newline="\n")
 
 
 def status(message):
@@ -177,7 +187,12 @@ def report_progress(completed, total, started, current=None):
     if interactive:
         width = shutil.get_terminal_size().columns - 1
         message = "\r" + message[:width].ljust(width)
-    print(message, end="" if interactive and current else "\n", file=sys.stderr, flush=True)
+    print(
+        message,
+        end="" if interactive and current else "\n",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def generate_catalog(package, members, names, root, full):
@@ -189,7 +204,9 @@ def generate_catalog(package, members, names, root, full):
         for folder in ("Icons", "ImGui"):
             (root / folder).mkdir(parents=True, exist_ok=True)
         # Avoid repeated backward seeks through gzip. Keep All.hpp in slug order.
-        for name, current in sorted(names.values(), key=lambda item: members[item[1]].offset):
+        for name, current in sorted(
+            names.values(), key=lambda item: members[item[1]].offset
+        ):
             report_progress(completed, total, started, current)
             with package.extractfile(members[current]) as stream:
                 generate_icon(root, name, stream)
@@ -198,20 +215,72 @@ def generate_catalog(package, members, names, root, full):
         if full:
             current = "All.hpp"
             status(f"Writing {root / current}")
-            includes = "".join(f"#include <Lucide/Icons/{name}.hpp>\n" for name, _ in names.values())
-            (root / current).write_text(NOTICE + "\n" + includes, encoding="utf-8")
+            includes = "".join(
+                f"#include <Lucide/Icons/{name}.hpp>\n" for name, _ in names.values()
+            )
+            (root / current).write_text(
+                NOTICE + "\n" + includes, encoding="utf-8", newline="\n"
+            )
     except (KeyboardInterrupt, Exception) as error:
         if sys.stderr.isatty():
             status("")
         reason = "Interrupted" if isinstance(error, KeyboardInterrupt) else "Failed"
-        status(f"{reason} at {current} | {completed}/{total} generated | {total - completed} left")
+        status(
+            f"{reason} at {current} | {completed}/{total} generated | {total - completed} left"
+        )
+        raise
+
+
+def differences(staged, root, full):
+    expected = {p.relative_to(staged) for p in staged.rglob("*.hpp")}
+    for path in sorted(expected):
+        if not (root / path).is_file():
+            yield "missing", path
+        elif (root / path).read_bytes() != (staged / path).read_bytes():
+            yield "modified", path
+    if full:
+        for folder in ("Icons", "ImGui"):
+            for path in sorted((root / folder).rglob("*.hpp")):
+                if path.relative_to(root) not in expected:
+                    yield "additional", path.relative_to(root)
+
+
+def install_catalog(staged, root, changes):
+    # All meshes have passed validation. Keep originals for rollback if a later
+    # replacement fails or the user interrupts the update.
+    replaced = []
+    try:
+        for _, path in changes:
+            target = root / path
+            if target.is_symlink():
+                raise OSError(f"Refusing to replace a symlink: {target}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            backup = staged.parent / "backup" / path
+            if target.exists():
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target, backup)
+            replaced.append(path)
+            (staged / path).replace(target)
+    except BaseException:
+        for path in reversed(replaced):
+            if (staged / path).exists():
+                continue  # Replacement itself failed, so the original is intact.
+            target = root / path
+            backup = staged.parent / "backup" / path
+            if backup.exists():
+                backup.replace(target)
+            else:
+                target.unlink(missing_ok=True)
         raise
 
 
 def remove_download(path, original):
     try:
         current = path.lstat()
-        if not os.path.samestat(original, current) or current.st_mtime_ns != original.st_mtime_ns:
+        if (
+            not os.path.samestat(original, current)
+            or current.st_mtime_ns != original.st_mtime_ns
+        ):
             status(f"Keeping {path} because it changed during generation")
             return
         path.unlink()
@@ -225,11 +294,11 @@ def checked_archive(path, parser):
     original = path.lstat()
     # A partial download can fail validation. Don't discard an unrelated archive
     # passed by mistake under a different name.
-    cleanup = path.name in {"lucide.tgz", "lucide-static-0.468.0.tgz"}
+    cleanup = path.name in {"lucide.tgz", f"lucide-static-{COLLECTION_VERSION}.tgz"}
     try:
         archive = path.read_bytes()
         if hashlib.sha256(archive).hexdigest() != ARCHIVE_SHA256:
-            parser.error("archive does not match lucide-static 0.468.0")
+            parser.error(f"archive does not match lucide-static {COLLECTION_VERSION}")
         cleanup = path.suffix.lower() == ".tgz"
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as package:
             yield package
@@ -249,12 +318,19 @@ def main():
         description=__doc__,
         epilog="Example subset: %(prog)s lucide.tgz camera download --output build/subset",
     )
-    parser.add_argument("archive", type=Path, help="lucide.tgz (removed on success, error or Ctrl+C)")
-    parser.add_argument("icons", nargs="*", help="kebab-case icon names, defaults to the full release")
+    parser.add_argument(
+        "archive", type=Path, help="lucide.tgz (removed on success, error or Ctrl+C)"
+    )
+    parser.add_argument(
+        "icons", nargs="*", help="kebab-case icon names, defaults to the full release"
+    )
     parser.add_argument("--output", required=True, type=Path, help="include directory")
+    parser.add_argument(
+        "--check", action="store_true", help="compare without updating the output"
+    )
     args = parser.parse_args()
     started = time.monotonic()
-    status(f"[1/3] Checking {args.archive} against lucide-static 0.468.0")
+    status(f"[1/3] Checking {args.archive} against lucide-static {COLLECTION_VERSION}")
     root = args.output / "Lucide"
     with checked_archive(args.archive, parser) as package:
         status("[2/3] Reading the icon catalog")
@@ -263,7 +339,7 @@ def main():
             for m in package
             if m.isfile() and re.fullmatch(r"package/icons/[a-z0-9-]+\.svg", m.name)
         }
-        if len(members) != 1544:
+        if len(members) != ICON_COUNT:
             parser.error("unexpected catalog size")
         missing = sorted(set(args.icons) - members.keys())
         if missing:
@@ -275,10 +351,26 @@ def main():
                 parser.error(f"ambiguous or invalid C++ name for {slug}")
             names[name.lower()] = (name, slug)
         status(f"[3/3] Generating {len(names)} of {len(members)} icons in {root}")
-        generate_catalog(package, members, names, root, full=not args.icons)
+        # Only writes require staging on the destination filesystem for atomic rename.
+        if not args.check:
+            args.output.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=None if args.check else args.output) as directory:
+            staged = Path(directory) / "Lucide"
+            generate_catalog(package, members, names, staged, full=not args.icons)
+            changes = list(
+                differences(staged, root, full=args.check and not args.icons)
+            )
+            if args.check:
+                for reason, path in changes:
+                    status(f"{reason}: {root / path}")
+                if changes:
+                    parser.error(f"{len(changes)} generated headers differ")
+            else:
+                install_catalog(staged, root, changes)
     elapsed = time.monotonic() - started
     unit = "icon" if len(names) == 1 else "icons"
-    print(f"Done! Generated {len(names)} {unit} in {elapsed:.1f}s | {root}")
+    action = "Verified" if args.check else "Generated"
+    print(f"Done! {action} {len(names)} {unit} in {elapsed:.1f}s | {root}")
 
 
 if __name__ == "__main__":

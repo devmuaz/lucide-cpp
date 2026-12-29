@@ -1,0 +1,7 @@
+CompileFlags:
+  CompilationDatabase: build/dev
+Diagnostics:
+  ClangTidy:
+    FastCheckFilter: Strict
+Documentation:
+  CommentFormat: Doxygen

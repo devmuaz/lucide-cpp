@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+    inputs:
+      version-ref:
+        description: Release tag for CMake. Regular builds use Git history.
+        type: string
+        default: ""
+      commit:
+        description: Exact commit resolved from the release event.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    env:
+      LUCIDE_VERSION_REF: ${{ inputs.version-ref }}
+
+    steps:
+      - name: Check out source and version history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Python for icon regeneration
+        if: runner.os == 'macOS'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.11.9"
+
+      - name: Configure host tools
+        run: bash .github/scripts/ci/setup-host.sh
+
+      - name: Test Core, formatting, FetchContent and relocated packages
+        run: python -B .github/scripts/ci/build.py core
+
+      - name: Test source and installed adapters with Dear ImGui 1.92.7
+        run: python -B .github/scripts/ci/build.py imgui
+
+      - name: Test Dear ImGui 1.90
+        if: runner.os == 'Linux'
+        run: python -B .github/scripts/ci/build.py minimum
+
+      - name: Run Core and adapter with ASan and UBSan
+        if: runner.os == 'Linux'
+        env:
+          CXX: clang++
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: python -B .github/scripts/ci/build.py sanitize
+
+      - name: Check standalone includes, version resolution and release safeguards
+        if: runner.os == 'Linux'
+        run: bash .github/scripts/ci/check-release.sh
+
+      - name: Verify the generated catalog
+        if: runner.os == 'macOS'
+        run: bash .github/scripts/ci/check-generator.sh

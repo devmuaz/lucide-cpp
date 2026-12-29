@@ -1,6 +1,6 @@
 #include "Callbacks.inc"
+#include "Headless.hpp"
 
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -8,35 +8,27 @@
 namespace {
     using Callback = void (*)(ImDrawList&, ImVec2, float, ImU32);
     struct Entry {
+        const char* name;
         Callback draw;
         const Lucide::Icon* icon;
     };
     constexpr Entry catalog[] = {
-#define LUCIDE_TEST_ICON(name) {Lucide::ImGui::name, &Lucide::name},
+#define LUCIDE_TEST_ICON(name) {#name, Lucide::ImGui::name, &Lucide::name},
 #include "Catalog.inc"
 #undef LUCIDE_TEST_ICON
     };
 
-    void check(bool ok, const char* what) {
+    void check(bool ok, const char* what, const char* icon = "Download") {
         if (!ok) {
-            std::fprintf(stderr, "Failed: %s\n", what);
+            std::fprintf(stderr, "%s failed: %s\n", icon, what);
             std::exit(1);
         }
     }
 } // namespace
 
 int main() {
-    ImGui::CreateContext();
-    auto& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.DisplaySize = {320, 240};
-    io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
-    io.Fonts->Build();
-    // ImTextureID defaults to a pointer in older releases and an integer in newer ones.
-    const auto atlas = ImTextureID(std::uintptr_t{1});
+    const auto atlas = Tests::BeginFrame();
     const auto other = ImTextureID(std::uintptr_t{2});
-    io.Fonts->SetTexID(atlas);
-    ImGui::NewFrame();
     ImGui::SetNextWindowSize({240, 160});
     ImGui::Begin("Test");
     Lucide::ImGui::Icon(Lucide::Download, 18);
@@ -75,22 +67,30 @@ int main() {
         else
             draw.Flags &= ~ImDrawListFlags_AntiAliasedFill;
         for (const auto& item : catalog) {
-            const auto first = static_cast<unsigned>(draw.VtxBuffer.Size);
+            const int first = draw.VtxBuffer.Size;
             const int offset = draw.IdxBuffer.Size;
             item.draw(draw, {24, 24}, 24, ink);
-            const auto count = item.icon->vertices.size();
-            check(draw.VtxBuffer.Size == first + count * (aa ? 2 : 1), "vertex count");
-            check(
-                draw.IdxBuffer.Size == offset + item.icon->triangles.size() + (aa ? 6 * count : 0),
-                "index count"
-            );
-            check(draw.VtxBuffer[first].col == ink, "tint and alpha");
-            if (aa)
-                check((draw.VtxBuffer[first + 1].col & IM_COL32_A_MASK) == 0, "transparent fringe");
+            const int count = static_cast<int>(item.icon->vertices.size());
+            const int indices = static_cast<int>(item.icon->triangles.size());
+            check(draw.VtxBuffer.Size == first + count * (aa ? 2 : 1), "vertex count", item.name);
+            check(draw.IdxBuffer.Size == offset + indices + (aa ? 6 * count : 0), "index count", item.name);
+            check(draw.VtxBuffer[first].col == ink, "tint and alpha", item.name);
+            if (aa) {
+                check(
+                    (draw.VtxBuffer[first + 1].col & IM_COL32_A_MASK) == 0, "transparent fringe", item.name
+                );
+            } else {
+                // Equal vertex counts alone cannot tell two different icon callbacks apart.
+                for (int i = 0; i < count; ++i) {
+                    const auto& v = item.icon->vertices[i];
+                    const auto p = draw.VtxBuffer[first + i].pos;
+                    check(p.x == 12 + v.x * v.unit && p.y == 12 + v.y * v.unit, "mesh position", item.name);
+                }
+            }
             const auto base = draw.CmdBuffer.back().VtxOffset;
             for (int i = offset; i < draw.IdxBuffer.Size; ++i) {
-                const auto index = base + draw.IdxBuffer[i];
-                check(index >= first && index < static_cast<unsigned>(draw.VtxBuffer.Size), "index rollover");
+                const int index = static_cast<int>(base + draw.IdxBuffer[i]);
+                check(index >= first && index < draw.VtxBuffer.Size, "index rollover", item.name);
             }
         }
     }

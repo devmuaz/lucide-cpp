@@ -1,4 +1,5 @@
 #include <Lucide/All.hpp>
+#include <cstdint>
 #include <cstdio>
 
 namespace {
@@ -17,6 +18,15 @@ namespace {
         for (auto index : icon.triangles)
             if (index >= icon.vertices.size())
                 return false;
+        // The generator emits nondegenerate triangles with consistent winding.
+        for (std::size_t i = 0; i < icon.triangles.size(); i += 3) {
+            const auto& a = icon.vertices[icon.triangles[i]];
+            const auto& b = icon.vertices[icon.triangles[i + 1]];
+            const auto& c = icon.vertices[icon.triangles[i + 2]];
+            const std::int64_t dx = b.x - a.x, dy = b.y - a.y;
+            if (dx * (c.y - a.y) <= dy * (c.x - a.x))
+                return false;
+        }
         return true;
     }
     struct Entry {

@@ -1,12 +1,8 @@
 #include <Lucide/ImGui/Camera.hpp>
+#include "../Headless.hpp"
 
 int main() {
-    ImGui::CreateContext();
-    auto& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.DisplaySize = {480, 320};
-    io.Fonts->Build();
-    ImGui::NewFrame();
+    Tests::BeginFrame();
     ImGui::SetNextWindowSize({320, 220});
     ImGui::Begin("Consumer");
     auto& draw = *ImGui::GetWindowDrawList();
