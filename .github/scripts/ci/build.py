@@ -5,8 +5,9 @@ import hashlib
 import os
 import re
 import subprocess
+import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePath
 
 ROOT = Path(__file__).resolve().parents[3]
 IMGUI = {
@@ -37,17 +38,21 @@ def imgui_source(version, work):
 
 
 def configure(source, build, **options):
-    subprocess.run(
-        [
-            "cmake",
-            "-S",
-            ROOT / source,
-            "-B",
-            build,
-            *(f"-D{key}={value}" for key, value in options.items()),
-        ],
-        check=True,
-    )
+    command = ["cmake", "-S", ROOT / source, "-B", build]
+    for key, value in options.items():
+        # CMake cache strings may be parsed again by FetchContent on Windows.
+        if isinstance(value, PurePath):
+            value = value.as_posix()
+        command.append(f"-D{key}={value}")
+    try:
+        subprocess.run(command, check=True)
+    except subprocess.CalledProcessError:
+        # Preserve compiler probe diagnostics before the temporary build is removed.
+        for name in ("CMakeConfigureLog.yaml", "CMakeError.log"):
+            log = build / "CMakeFiles" / name
+            if log.is_file():
+                print(log.read_text(encoding="utf-8", errors="replace")[-8192:], file=sys.stderr)
+        raise
 
 
 def test(build, config, *suites):
@@ -175,5 +180,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("core", "imgui", "minimum", "sanitize"))
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP")) as directory:
         run(args.mode, Path(directory))

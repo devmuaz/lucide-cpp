@@ -46,7 +46,8 @@ jobs:
         with:
           python-version: "3.11.9"
 
-      - name: Configure host tools
+      - name: Install clang-format
+        if: runner.os == 'Linux'
         run: bash .github/scripts/ci/setup-host.sh
 
       - name: Test Core, formatting, FetchContent and relocated packages
